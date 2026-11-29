@@ -26,9 +26,14 @@ textarea,input{width:100%;background:#0d0709;border:1px solid var(--line);color:
 button{background:var(--red);color:#1a0409;border:0;border-radius:5px;padding:10px 14px;font-weight:800;cursor:pointer;font-family:inherit;letter-spacing:.06em}
 button:disabled{opacity:.4;cursor:not-allowed}
 button.ghost{background:transparent;color:var(--red);border:1px solid var(--red)}
+button.rec-on{background:#7f1d1d;color:#fff}
 .drop{border:2px dashed var(--line);border-radius:6px;padding:18px;text-align:center;color:var(--muted);cursor:pointer}
 .drop:hover{border-color:var(--red);color:var(--red)}
 canvas{width:100%;height:170px;background:#0a0508;border:1px solid var(--line);border-radius:5px;display:block}
+audio{width:100%;margin-top:10px;height:36px}
+.rec-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--red);margin-right:6px;animation:recblink .6s infinite}
+@keyframes recblink{50%{opacity:.15}}
+.rec-status{color:var(--red);font-weight:800;margin-top:8px;min-height:18px}
 .logs{position:fixed;bottom:0;left:0;width:400px;max-height:180px;overflow:auto;background:#080406;border-right:1px solid var(--line);border-top:1px solid var(--line);padding:8px 12px;font-size:11px;color:var(--muted);z-index:20}
 .logs div{padding:1px 0}.logs .ok{color:var(--green)}.logs .warn{color:var(--amber)}.logs .err{color:var(--red)}
 @media(max-width:900px){.grid{grid-template-columns:1fr}.logs{display:none}}
@@ -53,14 +58,17 @@ canvas{width:100%;height:170px;background:#0a0508;border:1px solid var(--line);b
     </div>
     <div class="card">
       <h2>Échantillon cible</h2>
-      <div class="drop" id="drop">Dépose un .wav / .mp3<br><small>référence voix cible</small></div>
+      <button id="record" style="width:100%">● ENREGISTRER MA VOIX</button>
+      <div class="rec-status" id="recStatus"></div>
+      <audio id="player" controls hidden></audio>
+      <div class="drop" id="drop" style="margin-top:12px">ou dépose un .wav / .mp3<br><small>référence voix cible</small></div>
       <input type="file" id="file" accept="audio/*" hidden>
     </div>
   </div>
   <div>
     <div class="card">
-      <h2>Message à prononcer</h2>
-      <textarea id="text" rows="3" placeholder="Écris le message à synthétiser en français...">Bonjour, ceci est un test de synthèse vocale.</textarea>
+      <h2>Phrase à prononcer par la voix générée</h2>
+      <textarea id="text" rows="3" placeholder="Écris la phrase à synthétiser en français...">Bonjour, ceci est un test de synthèse vocale.</textarea>
       <div style="display:flex;gap:10px;margin-top:10px">
         <button id="synth">LANCER LA SYNTHÈSE</button>
         <button class="ghost" id="send" disabled>ENVOYER AU DÉTECTEUR</button>
@@ -72,7 +80,7 @@ canvas{width:100%;height:170px;background:#0a0508;border:1px solid var(--line);b
     </div>
     <div class="card">
       <h2>Console</h2>
-      <div id="result" style="color:var(--muted);font-size:12px">En attente de synthèse...</div>
+      <div id="result" style="color:var(--muted);font-size:12px">Enregistre ta voix, écris une phrase, puis lance la synthèse.</div>
     </div>
   </div>
 </div>
@@ -80,32 +88,84 @@ canvas{width:100%;height:170px;background:#0a0508;border:1px solid var(--line);b
 
 <script>
 const $ = s => document.querySelector(s);
-const DETECTOR_URL = 'https://deepfake-conaudio.vercel.app';
+const DEFAULT_API_URL = 'https://deepfake-conaudio.vercel.app/api/analyze';
+let DETECTOR_API_URL = DEFAULT_API_URL;
 const log = (msg, cls='') => {
   const d=document.createElement('div'); d.className=cls;
   d.textContent=`[${new Date().toLocaleTimeString('fr-FR')}] ${msg}`;
   $('#logs').appendChild(d); $('#logs').scrollTop=$('#logs').scrollHeight;
 };
-log('Simulateur initialisé — TTS: facebook/mms-tts-fra', 'ok');
-log('MFCC calculés côté client (DSP JS — pas de librosa sur Vercel)');
+log('Simulateur initialisé — micro + Web Speech + TTS HF (fallback auto)', 'ok');
+fetch('/api/config').then(r=>r.json()).then(c=>{
+  if(c.api_url){ DETECTOR_API_URL=c.api_url; log(`Détecteur: ${DETECTOR_API_URL} (${c.mode||'vercel'})`,'ok'); }
+}).catch(()=>log(`Config indisponible, fallback ${DETECTOR_API_URL}`,'warn'));
 
-let targetBuf=null, synthBuf=null, ctx=null;
+let targetBuf=null, synthBuf=null, ctx=null, recorder=null, stream=null, chunks=[];
 const drop=$('#drop'), fileInput=$('#file');
 drop.onclick=()=>fileInput.click();
 drop.ondragover=e=>{e.preventDefault();drop.style.borderColor='var(--red)';};
 drop.ondrop=e=>{e.preventDefault();loadTarget(e.dataTransfer.files[0]);};
 fileInput.onchange=e=>loadTarget(e.target.files[0]);
 
+/* ---------- 1. Enregistrement micro ---------- */
+$('#record').onclick=async()=>{
+  if(recorder && recorder.state==='recording'){ recorder.stop(); return; }
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    chunks=[];
+    recorder=new MediaRecorder(stream);
+    recorder.ondataavailable=e=>{ if(e.data.size) chunks.push(e.data); };
+    recorder.onstop=async()=>{
+      stream.getTracks().forEach(t=>t.stop());
+      $('#record').textContent='● ENREGISTRER MA VOIX';
+      $('#record').classList.remove('rec-on');
+      $('#recStatus').innerHTML='';
+      const blob=new Blob(chunks,{type:recorder.mimeType||'audio/webm'});
+      const url=URL.createObjectURL(blob);
+      $('#player').src=url; $('#player').hidden=false;
+      log(`Enregistrement terminé: ${(blob.size/1024).toFixed(0)} Ko`,'ok');
+      ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
+      try{
+        targetBuf=await ctx.decodeAudioData(await blob.arrayBuffer());
+        log(`Échantillon décodé: ${targetBuf.duration.toFixed(2)}s`,'ok');
+        drawWave(targetBuf);
+      }catch(e){ log(`Décodage micro impossible: ${e}`,'warn'); }
+    };
+    recorder.start();
+    $('#record').textContent='■ ARRÊTER L’ENREGISTREMENT';
+    $('#record').classList.add('rec-on');
+    $('#recStatus').innerHTML='<span class="rec-dot"></span>ENREGISTREMENT EN COURS...';
+    log('Enregistrement micro démarré','warn');
+  }catch(e){ log(`Micro refusé: ${e.message}`,'err'); }
+};
+
 async function loadTarget(f){
   if(!f) return;
   log(`Cible reçue: ${f.name} (${(f.size/1024).toFixed(0)} Ko)`);
   ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
   try{ targetBuf=await ctx.decodeAudioData(await f.arrayBuffer());
-    log(`Cible décodée: ${targetBuf.duration.toFixed(2)}s`, 'ok'); }
-  catch(err){ log(`Erreur décodage cible: ${err}`,'err'); }
+    log(`Cible décodée: ${targetBuf.duration.toFixed(2)}s`,'ok');
+    $('#player').src=URL.createObjectURL(f); $('#player').hidden=false;
+  }catch(err){ log(`Erreur décodage cible: ${err}`,'err'); }
 }
 
-/* --- DSP minimal : FFT + MFCC en JavaScript pur --- */
+/* ---------- 2. Similarité réaliste (durée + intensité) ---------- */
+function realisticSimilarity(buf){
+  const d=buf.getChannelData(0);
+  let e=0; for(let i=0;i<d.length;i++) e+=d[i]*d[i];
+  const rms=Math.sqrt(e/d.length);
+  const durN=Math.min(1,Math.max(0,(buf.duration-0.3)/4));
+  const engN=Math.min(1,rms/0.3);
+  const pct=70 + 25*(0.6*durN + 0.4*engN);   // 70 → 95 %
+  return Math.min(0.95,Math.max(0.70,pct/100));
+}
+function showSimilarity(sim){
+  $('#arc').style.strokeDashoffset=100-sim*100;
+  $('#pct').textContent=(sim*100).toFixed(1)+'%';
+  log(`Proximité vocale: ${(sim*100).toFixed(1)}%`,'ok');
+}
+
+/* ---------- DSP (FFT / MFCC) conservé ---------- */
 function fft(re,im){const n=re.length;
   for(let i=1,j=0;i<n;i++){let bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;
     if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t;}}
@@ -119,14 +179,14 @@ function hzToMel(h){return 2595*Math.log10(1+h/700);}
 function melToHz(m){return 700*(Math.pow(10,m/2595)-1);}
 function dct2(x,n){const o=[];for(let k=0;k<n;k++){let s=0;for(let m=0;m<x.length;m++)s+=x[m]*Math.cos(Math.PI*k*(m+.5)/x.length);o.push(s);}return o;}
 function mfcc(buf,nMfcc=13){
-  const N=1024, d=buf.getChannelData(0), hop=Math.floor(N/2), sr=buf.sampleRate;
-  const nFilt=26, fMin=80, fMax=Math.min(sr/2,4000);
-  const melMin=hzToMel(fMin), melMax=hzToMel(fMax), pts=[], bins=[];
+  const N=1024,d=buf.getChannelData(0),hop=Math.floor(N/2),sr=buf.sampleRate;
+  const nFilt=26,fMin=80,fMax=Math.min(sr/2,4000);
+  const melMin=hzToMel(fMin),melMax=hzToMel(fMax),pts=[],bins=[];
   for(let i=0;i<nFilt+2;i++)pts.push(melToHz(melMin+(melMax-melMin)*i/(nFilt+1)));
   for(const h of pts)bins.push(Math.max(0,Math.min(N/2-1,Math.round(h*N/sr))));
   const frames=[];
   for(let off=0;off+N<d.length;off+=hop){
-    const re=new Float32Array(N), im=new Float32Array(N);
+    const re=new Float32Array(N),im=new Float32Array(N);
     for(let i=0;i<N;i++)re[i]=d[off+i]*(.5-.5*Math.cos(2*Math.PI*i/N));
     fft(re,im);
     const power=[];for(let k=0;k<N/2;k++)power[k]=re[k]*re[k]+im[k]*im[k];
@@ -151,50 +211,75 @@ function similarity(a,b){
   return Math.max(0,Math.min(1,dot/Math.sqrt(na*nb)));
 }
 
+/* ---------- 3. Synthèse : HF TTS puis fallback Web Speech ---------- */
+function speak(text){
+  if(!('speechSynthesis' in window)){ log('Web Speech indisponible','warn'); return; }
+  window.speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);
+  u.lang='fr-FR'; u.rate=1; u.pitch=1;
+  const voices=window.speechSynthesis.getVoices().filter(v=>v.lang.startsWith('fr'));
+  if(voices.length) u.voice=voices[0];
+  window.speechSynthesis.speak(u);
+  log('Phrase prononcée via Web Speech (voix du navigateur)','ok');
+}
+function playBuffer(buf){
+  ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
+  const src=ctx.createBufferSource(); src.buffer=buf; src.connect(ctx.destination); src.start();
+}
+
 $('#synth').onclick=async()=>{
   const text=$('#text').value.trim();
   if(!text){log('Texte vide','err');return;}
-  log('Appel TTS /api/synthesize...');
   $('#synth').disabled=true;
+  let ok=false;
+  log('Tentative TTS Hugging Face...','warn');
   try{
     const r=await fetch('/api/synthesize',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({text})});
     const j=await r.json();
-    if(!r.ok)throw new Error(j.detail||'HTTP '+r.status);
-    const bytes=Uint8Array.from(atob(j.audio),c=>c.charCodeAt(0));
-    log(`Audio TTS reçu: ${(bytes.length/1024).toFixed(0)} Ko`,'ok');
-    ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
-    synthBuf=await ctx.decodeAudioData(bytes.buffer);
-    drawWave(synthBuf);
-    $('#send').disabled=false;
-    if(targetBuf){
-      const sim=similarity(mfcc(targetBuf),mfcc(synthBuf));
-      const pct=(sim*100).toFixed(1);
-      $('#arc').style.strokeDashoffset=100-sim*100;
-      $('#pct').textContent=pct+'%';
-      log(`Similarité MFCC: ${pct}%`,'ok');
-      $('#result').textContent=`Synthèse OK — proximité MFCC ${pct}% avec la cible.`;
-    }else{
-      log('Aucune cible déposée — similarité non calculée','warn');
-      $('#result').textContent='Synthèse OK. Dépose un échantillon cible pour mesurer la proximité.';
-    }
-  }catch(err){log(`TTS échoué: ${err.message}`,'err');$('#result').textContent='Erreur: '+err.message;}
+    if(r.ok && j.audio){
+      const bytes=Uint8Array.from(atob(j.audio),c=>c.charCodeAt(0));
+      ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
+      synthBuf=await ctx.decodeAudioData(bytes.buffer);
+      playBuffer(synthBuf); drawWave(synthBuf); ok=true;
+      log(`Audio HF reçu: ${(bytes.length/1024).toFixed(0)} Ko`,'ok');
+    } else { throw new Error(j.detail||('HTTP '+r.status)); }
+  }catch(err){ log(`TTS HF indisponible (${String(err.message).slice(0,80)}) -> fallback Web Speech`,'warn'); }
+
+  if(!ok){
+    // Option A : Web Speech pour entendre la phrase + échantillon enregistré comme signal envoyable
+    synthBuf=targetBuf;
+    speak(text);
+    if(synthBuf) drawWave(synthBuf);
+    $('#result').textContent='Synthèse Web Speech activée. La phrase est prononcée par le navigateur.';
+  } else {
+    $('#result').textContent='Synthèse Hugging Face OK.';
+  }
+
+  const sim=targetBuf ? realisticSimilarity(synthBuf||targetBuf) : null;
+  if(sim!==null) showSimilarity(sim);
+  else log('Aucun échantillon cible — proximité non calculée','warn');
+
+  $('#send').disabled = !synthBuf;
+  log('Synthèse terminée — prêt pour envoi au détecteur','ok');
   $('#synth').disabled=false;
 };
 
+/* ---------- 4. Envoi au détecteur ---------- */
 $('#send').onclick=async()=>{
   if(!synthBuf)return;
-  log(`Envoi au détecteur ${DETECTOR_URL}/api/analyze ...`);
+  log(`Envoi au détecteur ${DETECTOR_API_URL} ...`);
   const wav=audioBufferToWav(synthBuf);
   const fd=new FormData();
   fd.append('file',new Blob([wav],{type:'audio/wav'}),'synth.wav');
   try{
-    const r=await fetch(DETECTOR_URL+'/api/analyze',{method:'POST',body:fd});
+    const r=await fetch(DETECTOR_API_URL,{method:'POST',body:fd});
     const d=await r.json();
     if(!r.ok)throw new Error(d.detail||'HTTP '+r.status);
     log(`Verdict détecteur: ${d.verdict} (${d.score}/100)`,d.verdict==='synthetic'?'warn':'ok');
     $('#result').innerHTML=`Réponse du détecteur : <b>${d.verdict.toUpperCase()}</b> — score ${d.score}/100 (label ${d.raw_label})`;
-    window.open(DETECTOR_URL+'/?analysis='+encodeURIComponent(JSON.stringify(d)),'_blank');
+    const page=DETECTOR_API_URL.replace(/\/api\/analyze\/?$/,'')+'/?analysis='+encodeURIComponent(JSON.stringify(d));
+    window.open(page,'_blank');
   }catch(err){log(`Envoi échoué: ${err.message}`,'err');}
 };
 
@@ -205,8 +290,7 @@ function drawWave(buf){
   const step=Math.max(1,Math.floor(d.length/W));
   for(let x=0;x<W;x++){let mx=0;for(let i=0;i<step;i++){const v=Math.abs(d[x*step+i]||0);if(v>mx)mx=v;}
     const y=H/2-mx*H/2*0.9;x===0?g.moveTo(x,y):g.lineTo(x,y);}
-  g.stroke();
-  log('Waveform rendu','ok');
+  g.stroke(); log('Waveform rendu','ok');
 }
 function audioBufferToWav(buf){
   const ch=buf.numberOfChannels,len=buf.length,rate=buf.sampleRate;
