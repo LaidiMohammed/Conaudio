@@ -1,0 +1,6 @@
+.venv-clone/
+.venv/
+__pycache__/
+*.pyc
+local_clone.py
+requirements_clone.txt

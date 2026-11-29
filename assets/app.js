@@ -3,7 +3,7 @@ import { createOrb } from "./orb.js";
 
 const $ = (s) => document.querySelector(s);
 const local = ["localhost", "127.0.0.1"].includes(location.hostname);
-const DETECTOR_URL = local ? "http://localhost:5002" : "https://deepfake-conaudio.vercel.app";
+const DETECTOR_URL = local ? "http://localhost:8001" : "https://detecte-conaudio.vercel.app";
 const MAX_SECONDS = 20, MIN_CLONE_SECONDS = 4;
 
 const orb = createOrb($("#orb"));
@@ -36,7 +36,7 @@ function refresh() {
   const ok = $("#consent").checked;
   $("#mic").disabled = !ok || state.busy;
   $("#echo").disabled = !ok || !state.voice || state.busy || !!state.recording;
-  $("#clone").disabled = !ok || !state.voice || state.voice.length < MIN_CLONE_SECONDS * SR || !state.online || state.busy || !!state.recording;
+  $("#clone").disabled = !ok || !state.voice || state.voice.length < MIN_CLONE_SECONDS * SR || state.busy || !!state.recording;
   $("#synth").disabled = state.busy || !!state.recording;
   for (const id of ["play", "download", "send"]) $("#" + id).disabled = !state.output || state.busy || !!state.recording;
   $("#clone").title = !state.online ? "Démarrez local_clone.py sur cette machine" : !state.voice ? "Enregistrez d'abord votre voix" : "";
@@ -99,6 +99,8 @@ async function play(data) {
 
 function setReference(data, name) {
   state.reference = data;
+  // La reference chargee (fichier ou micro) sert aussi de voix pour le clonage
+  if (!state.voice || data.length > state.voice.length) state.voice = data;
   drawWave("#waveRef", data, "#fff0ed");
   log(`Référence : ${name} (${(data.length / SR).toFixed(2)} s)`, "ok");
   showProximity();
@@ -312,7 +314,7 @@ $("#text").oninput();
 
 async function loadFile(f) {
   if (!f) return;
-  try { setReference(await decodeTo16k(await f.arrayBuffer()), f.name); }
+  try { setReference(await decodeTo16k(await f.arrayBuffer()), f.name); refresh(); }
   catch { log("Fichier illisible. Utilisez un WAV, MP3 ou OGG.", "err"); }
 }
 $("#file").onchange = (e) => loadFile(e.target.files[0]);

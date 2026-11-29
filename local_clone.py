@@ -26,15 +26,13 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 MODEL_ID = "tts_models/multilingual/multi-dataset/xtts_v2"
-ORIGINS = os.environ.get(
-    "ALLOWED_ORIGINS",
-    "https://conaudio.vercel.app,http://localhost:5001,http://127.0.0.1:5001",
-).split(",")
+ORIGINS = ["*"]
 OUT_SR = 16000
 MAX_TEXT = 250
 
 _model = None
 _load_error = None
+_conditioning_cache = {}  # hash audio -> (gpt_cond_latent, speaker_embedding)
 _lock = threading.Lock()
 
 
@@ -116,7 +114,24 @@ def clone(
         sf.write(path, audio, sr)
         try:
             with _lock:
-                wav = _model.tts(text=text, speaker_wav=path, language=language)
+                import hashlib
+            import torch
+            key = hashlib.md5(open(path,'rb').read()[:200000]).hexdigest()
+            cached = _conditioning_cache.get(key)
+            if cached is None:
+                latents = _model.get_conditioning_latents(path, gpt_cond_len=4)
+                _conditioning_cache.clear()  # une seule voix a la fois
+                _conditioning_cache[key] = latents
+                cached = latents
+            gpt_cond_latent, speaker_embedding = cached
+            nCPU = os.cpu_count() or 4
+            torch.set_num_threads(nCPU)
+            wav = _model.synthesizer.tts(
+                text=text,
+                language=language,
+                gpt_cond_latent=gpt_cond_latent,
+                speaker_embedding=speaker_embedding,
+            )
             import torch
             import torchaudio.functional as F
 
