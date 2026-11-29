@@ -1,10 +1,9 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-import json
 import os
 import base64
-import httpx
+import requests
 
 app = FastAPI(title="ConAudio Simulator API")
 
@@ -31,21 +30,6 @@ class SynthRequest(BaseModel):
     text: str
 
 
-async def _tts(text: str):
-    """Appel HTTP asynchrone (pas de thread : le sandbox Vercel bloque les sockets dans un thread)."""
-    async with httpx.AsyncClient(timeout=90.0) as client:
-        resp = await client.post(
-            HF_URL,
-            json={"inputs": text},
-            headers={"Authorization": f"Bearer {HF_TOKEN}"},
-        )
-    if resp.status_code >= 400:
-        raise httpx.HTTPStatusError(
-            f"HTTP {resp.status_code}", request=resp.request, response=resp
-        )
-    return resp.content
-
-
 @app.post("/api/synthesize")
 @app.post("/synthesize")
 async def synthesize(req: SynthRequest):
@@ -54,16 +38,22 @@ async def synthesize(req: SynthRequest):
     if not req.text or len(req.text) > 500:
         raise HTTPException(status_code=400, detail="Texte vide ou trop long (max 500 caractères)")
     try:
-        raw = await _tts(req.text)
-    except httpx.HTTPStatusError as e:
-        code = e.response.status_code
-        body = e.response.text[:200]
-        if code == 503 or "loading" in body.lower():
-            raise HTTPException(status_code=503, detail="Modèle en chargement, réessaie dans 20s")
-        raise HTTPException(status_code=502, detail=f"HF HTTP {code}: {body}")
+        r = requests.post(
+            HF_URL,
+            json={"inputs": req.text},
+            headers={"Authorization": f"Bearer {HF_TOKEN}"},
+            timeout=90,
+        )
+        if r.status_code >= 400:
+            body = r.text[:200]
+            if r.status_code == 503 or "loading" in body.lower():
+                raise HTTPException(status_code=503, detail="Modèle en chargement, réessaie dans 20s")
+            raise HTTPException(status_code=502, detail=f"HF HTTP {r.status_code}: {body}")
+        raw = r.content
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Erreur TTS: {str(e)[:200]}")
-
     if not raw:
         raise HTTPException(status_code=502, detail="Réponse audio vide de Hugging Face")
     return {"audio": base64.b64encode(raw).decode("utf-8"), "format": "wav"}
