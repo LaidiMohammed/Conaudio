@@ -3,7 +3,8 @@ import { createOrb } from "./orb.js";
 
 const $ = (s) => document.querySelector(s);
 const local = ["localhost", "127.0.0.1"].includes(location.hostname);
-const DETECTOR_URL = local ? "http://localhost:8001" : "https://detecte-conaudio.vercel.app";
+const DETECTOR_URL = local ? "http://localhost:5002" : "https://detecte-conaudio.vercel.app";
+let DETECTOR_API_URL = local ? "http://localhost:8001/analyze" : "https://detecte-conaudio.vercel.app/api/analyze";
 const MAX_SECONDS = 20, MIN_CLONE_SECONDS = 4;
 
 const orb = createOrb($("#orb"));
@@ -272,20 +273,28 @@ async function cloudSynth() {
 
 /* ---------- Passage au Détecteur : l'audio est transmis d'onglet à onglet ---------- */
 function sendToDetector() {
-  const origin = new URL(DETECTOR_URL).origin;
+  if (!state.output) return log("Aucun signal à envoyer.", "err");
   const wav = encodeWav(state.output);
-  const tab = window.open(DETECTOR_URL + "/?from=simulator", "_blank");
-  if (!tab) return log("Fenêtre bloquée : autorisez les pop-ups pour ce site.", "err");
-  log("Ouverture du Détecteur…");
-  const timeout = setTimeout(() => { removeEventListener("message", ready); log("Le Détecteur n'a pas répondu. Téléchargez le WAV et déposez-le.", "warn"); }, 20000);
-  function ready(e) {
-    if (e.origin !== origin || e.source !== tab || e.data?.type !== "conaudio-ready") return;
-    clearTimeout(timeout);
-    removeEventListener("message", ready);
-    tab.postMessage({ type: "conaudio-audio", name: "synthese_simulateur.wav", wav }, origin);
-    log("Signal transmis au Détecteur", "ok");
-  }
-  addEventListener("message", ready);
+  const page = new URL(DETECTOR_URL).origin;
+  let api = (DETECTOR_API_URL || "").replace(/\/$/, "");
+  if (!api) api = (local ? "http://localhost:8001/analyze" : page + "/api/analyze");
+  log("Envoi direct au détecteur : " + api, "warn");
+
+  (async () => {
+    try {
+      const fd = new FormData();
+      fd.append("file", new Blob([wav], { type: "audio/wav" }), "synth.wav");
+      const r = await fetch(api, { method: "POST", body: fd });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || ("HTTP " + r.status));
+      log("Verdict : " + d.verdict + " (" + d.score + "/100)", d.verdict === "synthetic" ? "warn" : "ok");
+      const url = page + "/?analysis=" + encodeURIComponent(JSON.stringify(d));
+      const tab = window.open(url, "_blank");
+      if (!tab) log("Pop-up bloquée — autorisez les fenêtres surgissantes.", "warn");
+    } catch (e) {
+      log("Envoi impossible : " + e.message + " — téléchargez le WAV et déposez-le dans le détecteur.", "err");
+    }
+  })();
 }
 
 /* ---------- Événements ---------- */
