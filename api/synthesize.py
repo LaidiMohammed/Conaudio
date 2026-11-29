@@ -1,7 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-import asyncio
 import json
 import os
 import base64
@@ -32,10 +31,10 @@ class SynthRequest(BaseModel):
     text: str
 
 
-def _tts_sync(text: str):
-    """Appel direct à l'API TTS HF via httpx."""
-    with httpx.Client(timeout=90.0) as client:
-        resp = client.post(
+async def _tts(text: str):
+    """Appel HTTP asynchrone (pas de thread : le sandbox Vercel bloque les sockets dans un thread)."""
+    async with httpx.AsyncClient(timeout=90.0) as client:
+        resp = await client.post(
             HF_URL,
             json={"inputs": text},
             headers={"Authorization": f"Bearer {HF_TOKEN}"},
@@ -55,7 +54,7 @@ async def synthesize(req: SynthRequest):
     if not req.text or len(req.text) > 500:
         raise HTTPException(status_code=400, detail="Texte vide ou trop long (max 500 caractères)")
     try:
-        raw = await asyncio.to_thread(_tts_sync, req.text)
+        raw = await _tts(req.text)
     except httpx.HTTPStatusError as e:
         code = e.response.status_code
         body = e.response.text[:200]
