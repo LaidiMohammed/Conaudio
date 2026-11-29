@@ -1,0 +1,11 @@
+# Environnement Python 3.12 SÉPARÉ de celui du détecteur (versions torch/transformers différentes)
+coqui-tts==0.28.0
+torch==2.8.0
+torchaudio==2.8.0
+transformers>=4.57,<5
+fastapi
+uvicorn[standard]
+python-multipart
+soundfile
+numpy
+six
