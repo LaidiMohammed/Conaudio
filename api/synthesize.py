@@ -5,8 +5,7 @@ import asyncio
 import json
 import os
 import base64
-import urllib.request
-import urllib.error
+import httpx
 
 app = FastAPI(title="ConAudio Simulator API")
 
@@ -34,19 +33,18 @@ class SynthRequest(BaseModel):
 
 
 def _tts_sync(text: str):
-    """Appel direct à l'API TTS HF (évite InferenceClient / StopIteration)."""
-    body = json.dumps({"inputs": text}).encode("utf-8")
-    req = urllib.request.Request(
-        HF_URL,
-        data=body,
-        headers={
-            "Authorization": f"Bearer {HF_TOKEN}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=90) as resp:
-        return resp.read()
+    """Appel direct à l'API TTS HF via httpx."""
+    with httpx.Client(timeout=90.0) as client:
+        resp = client.post(
+            HF_URL,
+            json={"inputs": text},
+            headers={"Authorization": f"Bearer {HF_TOKEN}"},
+        )
+    if resp.status_code >= 400:
+        raise httpx.HTTPStatusError(
+            f"HTTP {resp.status_code}", request=resp.request, response=resp
+        )
+    return resp.content
 
 
 @app.post("/api/synthesize")
@@ -58,11 +56,12 @@ async def synthesize(req: SynthRequest):
         raise HTTPException(status_code=400, detail="Texte vide ou trop long (max 500 caractères)")
     try:
         raw = await asyncio.to_thread(_tts_sync, req.text)
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", "ignore")[:200]
-        if e.code == 503 or "loading" in body.lower():
+    except httpx.HTTPStatusError as e:
+        code = e.response.status_code
+        body = e.response.text[:200]
+        if code == 503 or "loading" in body.lower():
             raise HTTPException(status_code=503, detail="Modèle en chargement, réessaie dans 20s")
-        raise HTTPException(status_code=502, detail=f"HF HTTP {e.code}: {body}")
+        raise HTTPException(status_code=502, detail=f"HF HTTP {code}: {body}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Erreur TTS: {str(e)[:200]}")
 
