@@ -1,6 +1,7 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+import asyncio
 import os
 import base64
 
@@ -36,9 +37,12 @@ async def synthesize(req: SynthRequest):
     if not req.text or len(req.text) > 500:
         raise HTTPException(status_code=400, detail="Texte vide ou trop long (max 500 caractères)")
     try:
-        from huggingface_hub import InferenceClient
-        client = InferenceClient(token=HF_TOKEN)
-        audio = client.text_to_speech(req.text, model=TTS_MODEL)
+        def _tts_sync():
+            from huggingface_hub import InferenceClient
+            client = InferenceClient(token=HF_TOKEN)
+            return client.text_to_speech(req.text, model=TTS_MODEL)
+
+        audio = await asyncio.to_thread(_tts_sync)
         if isinstance(audio, bytes):
             raw = audio
         elif hasattr(audio, "read"):
