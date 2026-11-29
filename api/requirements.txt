@@ -1,4 +1,4 @@
-﻿fastapi
+fastapi
 pydantic
 httpx
 python-multipart
