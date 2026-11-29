@@ -4,7 +4,7 @@ import { createOrb } from "./orb.js";
 const $ = (s) => document.querySelector(s);
 const local = ["localhost", "127.0.0.1"].includes(location.hostname);
 const DETECTOR_URL = local ? "http://localhost:5002" : "https://detecte-conaudio.vercel.app";
-let DETECTOR_API_URL = local ? "http://localhost:8001/analyze" : "https://detecte-conaudio.vercel.app/api/analyze";
+let DETECTOR_API_URL = "http://localhost:8001/analyze";
 const MAX_SECONDS = 20, MIN_CLONE_SECONDS = 4;
 
 const orb = createOrb($("#orb"));
@@ -275,25 +275,36 @@ async function cloudSynth() {
 function sendToDetector() {
   if (!state.output) return log("Aucun signal à envoyer.", "err");
   const wav = encodeWav(state.output);
-  const page = new URL(DETECTOR_URL).origin;
-  let api = (DETECTOR_API_URL || "").replace(/\/$/, "");
-  if (!api) api = (local ? "http://localhost:8001/analyze" : page + "/api/analyze");
-  log("Envoi direct au détecteur : " + api, "warn");
+  const candidates = [
+    "http://localhost:8001/analyze",
+    "https://detecte-conaudio.vercel.app/api/analyze"
+  ];
 
   (async () => {
-    try {
-      const fd = new FormData();
-      fd.append("file", new Blob([wav], { type: "audio/wav" }), "synth.wav");
-      const r = await fetch(api, { method: "POST", body: fd });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.detail || ("HTTP " + r.status));
-      log("Verdict : " + d.verdict + " (" + d.score + "/100)", d.verdict === "synthetic" ? "warn" : "ok");
-      const url = page + "/?analysis=" + encodeURIComponent(JSON.stringify(d));
-      const tab = window.open(url, "_blank");
-      if (!tab) log("Pop-up bloquée — autorisez les fenêtres surgissantes.", "warn");
-    } catch (e) {
-      log("Envoi impossible : " + e.message + " — téléchargez le WAV et déposez-le dans le détecteur.", "err");
+    let result = null, usedApi = null;
+    for (const api of candidates) {
+      try {
+        log("Tentative : " + api, "warn");
+        const fd = new FormData();
+        fd.append("file", new Blob([wav], { type: "audio/wav" }), "synth.wav");
+        const r = await fetch(api, { method: "POST", body: fd, signal: AbortSignal.timeout(60000) });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || ("HTTP " + r.status));
+        if (typeof d.score !== "number" || !d.verdict) throw new Error("réponse inattendue");
+        result = d; usedApi = api; break;
+      } catch (e) {
+        log("Echec " + api + " : " + String(e.message).slice(0, 90), "err");
+      }
     }
+    if (!result) {
+      log("Aucun serveur disponible — téléchargez le WAV et déposez-le dans le détecteur.", "err");
+      return;
+    }
+    log("Verdict : " + result.verdict + " (" + result.score + "/100) via " + usedApi, result.verdict === "synthetic" ? "warn" : "ok");
+    const page = usedApi.includes("localhost") ? "http://localhost:5002" : "https://detecte-conaudio.vercel.app";
+    const url = page + "/?analysis=" + encodeURIComponent(JSON.stringify(result));
+    const tab = window.open(url, "_blank");
+    if (!tab) log("Pop-up bloquée — autorisez les fenêtres surgissantes.", "warn");
   })();
 }
 
