@@ -16,7 +16,7 @@ app.add_middleware(
 
 HF_TOKEN = os.environ.get("HF_TOKEN")
 TTS_MODEL = "facebook/mms-tts-fra"
-HF_URL = f"https://api-inference.huggingface.co/models/{TTS_MODEL}"
+HF_URL = f"https://router.huggingface.co/hf-inference/models/{TTS_MODEL}"
 
 
 @app.get("/api/health")
