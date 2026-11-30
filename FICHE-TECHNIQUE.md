@@ -13,7 +13,7 @@
 | Deux applications | Simulateur (Red) et Détecteur (Blue) |
 | Contexte | Projet universitaire, 100 % gratuit, plan Vercel Hobby, zéro carte bancaire |
 | Stack | HTML/CSS/JS vanilla (frontend) + FastAPI Python (API) + modèles locaux |
-| Modèles | `coqui/XTTS-v2` (clonage) et `garystafford/wav2vec2-deepfake-voice-detector` (détection) |
+| Modèles | `coqui/XTTS-v2` (clonage) et `mo-thecreator/Deepfake-audio-detection` (détection) |
 
 ---
 
@@ -86,7 +86,7 @@ Licence Coqui déjà acceptée (`tos_agreed.txt` présent dans le cache HF) → 
 ### `GET http://localhost:8001/health`
 ```json
 {"ok":true,"service":"conaudio-local-detector",
- "model":"garystafford/wav2vec2-deepfake-voice-detector",
+ "model":"mo-thecreator/Deepfake-audio-detection",
  "model_loaded":true,"hf_token_set":false,"error":null}
 ```
 
@@ -107,7 +107,7 @@ Entrée : multipart `file` (WAV)
 Sortie (exemple réel mesuré) :
 ```json
 {"score":62.0,"verdict":"synthetic","raw_label":"fake",
- "raw_score":0.6198,"model":"garystafford/wav2vec2-deepfake-voice-detector"}
+ "raw_score":0.6198,"model":"mo-thecreator/Deepfake-audio-detection"}
 ```
 
 ### `GET https://detecte-conaudio.vercel.app/api/config`
