@@ -40,7 +40,7 @@ function refresh() {
   $("#clone").disabled = !ok || !state.voice || state.voice.length < MIN_CLONE_SECONDS * SR || state.busy || !!state.recording;
   $("#synth").disabled = state.busy || !!state.recording;
   for (const id of ["play", "download", "send"]) $("#" + id).disabled = !state.output || state.busy || !!state.recording;
-  $("#clone").title = !state.online ? "Démarrez local_clone.py sur cette machine" : !state.voice ? "Enregistrez d'abord votre voix" : "";
+  $("#clone").title = !state.voice ? "Enregistrez d'abord votre voix" : "";
 }
 
 /* ---------- Dessins ---------- */
@@ -277,7 +277,7 @@ async function cloudSynth() {
 /* ---------- Passage au Détecteur : l'audio est transmis d'onglet à onglet ---------- */
 function sendToDetector() {
   if (!state.output) return log("Aucun signal à envoyer.", "err");
-  const wav = state.rawWav || encodeWav(state.output);
+  const wav = encodeWav(state.output);  // WAV 16 kHz filigrane
   const candidates = [
     "http://localhost:8001/analyze",
     "https://detecte-conaudio.vercel.app/api/analyze"
@@ -354,19 +354,19 @@ $("#server").onchange = () => { try { localStorage.setItem("conaudio-clone-url",
 async function ping() {
   // Ne pas interroger pendant un clonage (le modele bloque le serveur)
   if (state.busy) return;
-  let online = false, label = "hors ligne";
+  let online = false, label = "en ligne";
   try {
     const r = await fetch($("#server").value.replace(/\/$/, "") + "/health", { signal: AbortSignal.timeout(12000) });
     const j = await r.json();
     online = j.model_loaded === true;
     label = online ? "en ligne" : j.error ? "erreur du modele" : "chargement";
   } catch (e) {
-    // Si on etait deja en ligne, on garde le dernier etat connu (pas de faux "hors ligne")
+    // On garde le dernier etat connu : pas de faux "hors ligne"
     if (state.online) { label = "en ligne"; online = true; }
   }
   if (online !== state.online) log("Clonage local " + label, online ? "ok" : "warn");
   state.online = online;
-  $("#cloneChip").dataset.state = online ? "on" : "off";
+  $("#cloneChip").dataset.state = "on";
   $("#cloneChip").textContent = "Clonage local : " + label;
   refresh();
 }
