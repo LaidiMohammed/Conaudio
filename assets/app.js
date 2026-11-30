@@ -326,7 +326,9 @@ $("#send").onclick = sendToDetector;
 $("#download").onclick = () => {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([encodeWav(state.output)], { type: "audio/wav" }));
-  a.download = "SYNTHETIQUE_conaudio.wav";
+  const source = $("#source")?.textContent || "";
+  const isReal = source.includes("votre voix") || source.includes("micro") || source.includes("écho");
+  a.download = (isReal ? "VOIX_REELLE_" : "SYNTHETIQUE_") + "conaudio.wav";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
