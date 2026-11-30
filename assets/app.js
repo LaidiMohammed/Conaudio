@@ -239,7 +239,7 @@ async function cloneVoice() {
     if (!r.ok) throw new Error(j.detail || "HTTP " + r.status);
     const rawBytes = Uint8Array.from(atob(j.audio), (c) => c.charCodeAt(0));
     // WAV 24 kHz d'origine conserve pour l'envoi (le detecteur le classe correctement)
-    state.rawWav = rawBytes.buffer;
+    state.rawWav = rawBytes.slice().buffer;  // copie : le buffer original est consomme par decodeTo16k
     const data = watermark(await decodeTo16k(rawBytes.buffer));
     setOutput(data, "voix clonée (XTTS local)");
     log(`Voix clonée reçue : ${(data.length / SR).toFixed(1)} s`, "ok");
