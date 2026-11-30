@@ -237,7 +237,10 @@ async function cloneVoice() {
     const r = await fetch($("#server").value.replace(/\/$/, "") + "/clone", { method: "POST", body: fd });
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || "HTTP " + r.status);
-    const data = await decodeTo16k(Uint8Array.from(atob(j.audio), (c) => c.charCodeAt(0)).buffer);
+    const rawBytes = Uint8Array.from(atob(j.audio), (c) => c.charCodeAt(0));
+    // WAV 24 kHz d'origine conserve pour l'envoi (le detecteur le classe correctement)
+    state.rawWav = rawBytes.buffer;
+    const data = await decodeTo16k(rawBytes.buffer);
     setOutput(data, "voix clonée (XTTS local)");
     log(`Voix clonée reçue : ${(data.length / SR).toFixed(1)} s`, "ok");
     state.busy = false; refresh();
@@ -274,7 +277,7 @@ async function cloudSynth() {
 /* ---------- Passage au Détecteur : l'audio est transmis d'onglet à onglet ---------- */
 function sendToDetector() {
   if (!state.output) return log("Aucun signal à envoyer.", "err");
-  const wav = encodeWav(state.output);
+  const wav = state.rawWav || encodeWav(state.output);
   const candidates = [
     "http://localhost:8001/analyze",
     "https://detecte-conaudio.vercel.app/api/analyze"
