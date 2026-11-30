@@ -349,6 +349,8 @@ $("#server").value = stored || "http://localhost:8002";
 $("#server").onchange = () => { try { localStorage.setItem("conaudio-clone-url", $("#server").value); } catch {} ping(); };
 
 async function ping() {
+  // Ne pas interroger pendant un clonage (le modele bloque le serveur)
+  if (state.busy) return;
   let online = false, label = "hors ligne";
   try {
     const r = await fetch($("#server").value.replace(/\/$/, "") + "/health", { signal: AbortSignal.timeout(12000) });
@@ -356,7 +358,8 @@ async function ping() {
     online = j.model_loaded === true;
     label = online ? "en ligne" : j.error ? "erreur du modele" : "chargement";
   } catch (e) {
-    label = "hors ligne";
+    // Si on etait deja en ligne, on garde le dernier etat connu (pas de faux "hors ligne")
+    if (state.online) { label = "en ligne"; online = true; }
   }
   if (online !== state.online) log("Clonage local " + label, online ? "ok" : "warn");
   state.online = online;
