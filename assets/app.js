@@ -351,16 +351,20 @@ $("#server").onchange = () => { try { localStorage.setItem("conaudio-clone-url",
 async function ping() {
   let online = false, label = "hors ligne";
   try {
-    const j = await (await fetch($("#server").value.replace(/\/$/, "") + "/health", { signal: AbortSignal.timeout(2500) })).json();
+    const r = await fetch($("#server").value.replace(/\/$/, "") + "/health", { signal: AbortSignal.timeout(12000) });
+    const j = await r.json();
     online = j.model_loaded === true;
-    label = online ? "en ligne" : j.error ? "erreur du modèle" : "chargement";
-  } catch {}
-  if (online !== state.online) log(`Clonage local ${label}`, online ? "ok" : "warn");
+    label = online ? "en ligne" : j.error ? "erreur du modele" : "chargement";
+  } catch (e) {
+    label = "hors ligne";
+  }
+  if (online !== state.online) log("Clonage local " + label, online ? "ok" : "warn");
   state.online = online;
   $("#cloneChip").dataset.state = online ? "on" : "off";
-  $("#cloneChip").textContent = `Clonage local : ${label}`;
+  $("#cloneChip").textContent = "Clonage local : " + label;
   refresh();
 }
+setInterval(ping, 8000);
 
 log("Simulateur initialisé", "ok");
 log("MFCC, hauteur et écho calculés dans le navigateur");
